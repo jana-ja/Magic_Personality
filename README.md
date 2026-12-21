@@ -26,8 +26,8 @@ Django-Monolith mit HTMX (Option C in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 | Datenbank | PostgreSQL 16 |
 | Frontend | servergerendertes HTML, HTMX plus wenig eigenes JavaScript, CSS ohne Build-Schritt |
 | App-Server / Statics | Gunicorn, WhiteNoise |
-| Reverse Proxy | Caddy (automatisches TLS) |
-| Container | Docker Compose (`web`, `db`, `caddy`) |
+| Reverse Proxy | gemeinsamer Edge-Caddy des Servers (automatisches TLS, D-83) |
+| Container | Docker Compose (`web`, `db`) |
 | Tests / Lint | pytest + pytest-django, Ruff |
 | CI | GitHub Actions |
 
@@ -71,7 +71,7 @@ Dieselben Prüfungen (plus `manage.py check --deploy`) laufen in der CI bei jede
 
 ## Deployment
 
-Das Image kommt fertig gebaut aus der GitHub Container Registry, auf dem Server liegen nur die Compose-Dateien, das `Caddyfile` und die Skripte aus [`scripts/`](scripts):
+Das Image kommt fertig gebaut aus der GitHub Container Registry, auf dem Server liegen nur die Compose-Dateien und die Skripte aus [`scripts/`](scripts):
 
 - `scripts/deploy.sh` — schnelles Deployment ohne Schemaänderung (neues Image holen, Container erneuern)
 - `scripts/deploy_full.sh` — vollständiges Deployment mit Migrationen und Seeds
