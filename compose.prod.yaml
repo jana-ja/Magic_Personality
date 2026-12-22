@@ -8,12 +8,13 @@
 #
 # Genauer Ablauf: docs/DEPLOYMENT.md.
 #
-# Fügt "caddy" hinzu (Reverse Proxy, automatisches TLS — ARCHITECTURE
-# §2/§11.1) und macht "web"/"db" neu startfest. Veröffentlicht
-# bewusst weiterhin keine Ports für "web"/"db" — anders als lokal
-# (compose.override.yaml) ist hier niemand außer Caddy dazu gedacht,
-# sie zu erreichen: Caddy spricht "web" über den internen
-# Compose-Namen "web:8000" an, kein Host-Port nötig. Das ist
+# Macht "web"/"db" neu startfest und hängt "web" an das Docker-Netz
+# "edge" (D-83). TLS und Routing übernimmt der gemeinsame Edge-Caddy
+# des Servers (Repository jana-ja/Server, edge/), der "web" dort unter
+# dem Alias "magic-web:8000" erreicht – einen eigenen Caddy hat dieses
+# Projekt nicht mehr. Veröffentlicht bewusst weiterhin keine Ports für
+# "web"/"db" — anders als lokal (compose.override.yaml) ist hier niemand
+# außer dem Edge-Caddy dazu gedacht, sie zu erreichen. Das ist
 # gleichzeitig die Grundlage für D-51 (apps/core/rate_limit.py darf
 # X-Forwarded-For nur deshalb vertrauen, weil "web" nie direkt von
 # außen erreichbar ist).
@@ -52,25 +53,20 @@ services:
     image: ghcr.io/jana-ja/magic_personality:${IMAGE_TAG:-latest}
     restart: unless-stopped
     logging: *default-logging
+    # "default" muss ausdrücklich dabeistehen: Wer "networks:" angibt,
+    # ersetzt die Standard-Mitgliedschaft, und "web" fände "db" nicht
+    # mehr. Der Alias ist eindeutig, weil "web" auf dem gemeinsamen Netz
+    # "edge" auch in anderen Projekten vorkommen kann.
+    networks:
+      default:
+      edge:
+        aliases:
+          - magic-web
 
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    logging: *default-logging
-    env_file:
-      - .env
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"  # HTTP/3 (QUIC)
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - web
+networks:
+  # Von Hand angelegt (docker network create edge), gehört keinem Projekt.
+  edge:
+    external: true
 
 volumes:
-  caddy_data:
-  caddy_config:
   postgres_backups:

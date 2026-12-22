@@ -5,30 +5,28 @@ Task 1.12 (`docs/ROADMAP.md`), ARCHITECTURE.md §11. Bringt v0.1 auf den kleinen
 ## Voraussetzungen
 
 - Docker und Docker Compose v2 (`docker compose version`, nicht das alte `docker-compose`) auf dem Server.
-- Eine Domain, deren A/AAAA-Eintrag auf die IP des Servers zeigt — Caddy braucht das für die automatische TLS-Ausstellung (Let's Encrypt HTTP-01-Challenge über Port 80).
-- Port 80 und 443 (TCP **und** UDP für HTTP/3) extern erreichbar — sonst schlägt die Zertifikatsausstellung fehl bzw. bricht die Verbindung ab.
+- Der gemeinsame **Edge-Proxy** des Servers läuft (Repository `jana-ja/Server`, `edge/`, D-83): Er hält die Ports 80/443, holt die Zertifikate und leitet die Domain an `magic-web:8000` weiter. Das Docker-Netz `edge` existiert (`docker network create edge`). Domain, DNS und Let's-Encrypt-Kontaktadresse werden dort konfiguriert, nicht hier.
 - Das GHCR-Image `ghcr.io/jana-ja/magic_personality` ist aktuell **privat** (per `docker pull` ohne Login geprüft: `unauthorized`) — auf dem Server vor dem ersten `pull` einmalig `docker login ghcr.io` mit einem Personal Access Token (Scope `read:packages`) ausführen. Wer stattdessen lieber ohne Token auskommen möchte, kann das Package auf GitHub unter Package-Einstellungen auf öffentlich stellen (unproblematisch, solange kein Quellcode oder Secret im Image landet — beides ist hier nicht der Fall, `.env` wird zur Laufzeit gemountet, nicht eingebacken).
 
 ## Einmalige Einrichtung
 
 1. Verzeichnis auf dem Server anlegen, z. B. `/opt/magic_personality`.
-2. Genau sechs Dateien aus dem Repository dorthin bringen — kein vollständiger Checkout nötig, das *Image* kommt fertig gebaut aus der Registry, ein `Dockerfile` oder Quellcode braucht der Server nie:
+2. Genau fünf Dateien aus dem Repository dorthin bringen — kein vollständiger Checkout nötig, das *Image* kommt fertig gebaut aus der Registry, ein `Dockerfile` oder Quellcode braucht der Server nie:
    - `compose.yaml`
    - `compose.prod.yaml`
-   - `Caddyfile`
    - `scripts/backup.sh` (Task 2.14, siehe "Backups" unten)
    - `scripts/deploy.sh` und `scripts/deploy_full.sh` (siehe "Deploy-Skripte" unten)
 
    **Nicht** `compose.override.yaml` — die ist nur für lokale Entwicklung gedacht (D-50) und würde Host-Ports öffnen, die in Produktion bewusst geschlossen bleiben.
 
-   Empfohlener Weg, weil diese Dateien sich künftig auch mal ändern (neuer Healthcheck, andere Caddy-Direktive, …) und dann erneut auf den Server müssen: ein **Sparse Checkout** statt Einzeldateien per Hand zu kopieren — danach reicht `git pull`, um sie zu aktualisieren, ohne den Rest des Repos (App-Code, Tests, `docs/`) mitzuschleppen. `git sparse-checkout set` erwartet im Standard-Modus ("Cone Mode") **Verzeichnisse**, keine einzelnen Dateien — die drei Root-Dateien liegen aber im Repository-Wurzelverzeichnis. `--no-cone` schaltet auf den älteren, musterbasierten Modus um, der einzelne Pfade akzeptiert (führendes `/` verankert den Pfad an der Repo-Wurzel, sonst würde z. B. `Caddyfile` auch gleichnamige Dateien in Unterordnern mitnehmen):
+   Empfohlener Weg, weil diese Dateien sich künftig auch mal ändern (neuer Healthcheck, andere Caddy-Direktive, …) und dann erneut auf den Server müssen: ein **Sparse Checkout** statt Einzeldateien per Hand zu kopieren — danach reicht `git pull`, um sie zu aktualisieren, ohne den Rest des Repos (App-Code, Tests, `docs/`) mitzuschleppen. `git sparse-checkout set` erwartet im Standard-Modus ("Cone Mode") **Verzeichnisse**, keine einzelnen Dateien — die beiden Root-Dateien liegen aber im Repository-Wurzelverzeichnis. `--no-cone` schaltet auf den älteren, musterbasierten Modus um, der einzelne Pfade akzeptiert (führendes `/` verankert den Pfad an der Repo-Wurzel, sonst würde z. B. `compose.yaml` auch gleichnamige Dateien in Unterordnern mitnehmen):
 
    ```bash
    git clone --filter=blob:none --sparse https://github.com/jana-ja/Magic_Personality.git .
-   git sparse-checkout set --no-cone /compose.yaml /compose.prod.yaml /Caddyfile /scripts/backup.sh /scripts/deploy.sh /scripts/deploy_full.sh
+   git sparse-checkout set --no-cone /compose.yaml /compose.prod.yaml /scripts/backup.sh /scripts/deploy.sh /scripts/deploy_full.sh
    ```
 
-   Alternative ohne Git, für einzelne, seltene Aktualisierungen: die Rohdatei direkt von GitHub laden (`https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/<datei>`), z. B. `curl -O https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/Caddyfile`.
+   Alternative ohne Git, für einzelne, seltene Aktualisierungen: die Rohdatei direkt von GitHub laden (`https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/<datei>`), z. B. `curl -O https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/compose.prod.yaml`.
 3. `.env` im selben Verzeichnis anlegen (niemals ins Repository commiten):
 
    ```bash
@@ -45,13 +43,11 @@ Task 1.12 (`docs/ROADMAP.md`), ARCHITECTURE.md §11. Bringt v0.1 auf den kleinen
    POSTGRES_PASSWORD=<eigenes, langes Passwort>
    POSTGRES_DB=magic_personality
 
-   DOMAIN=<domain>
-   ACME_EMAIL=<kontaktadresse für Let's-Encrypt-Ablaufhinweise>
    ```
 
    `DATABASE_URL` und `SECURE_SSL_REDIRECT` müssen hier **nicht** stehen — `compose.yaml` setzt `DATABASE_URL` selbst auf den internen Compose-Hostnamen `db`, und `SECURE_SSL_REDIRECT` hat in `config/settings/prod.py` bereits den passenden Default `True` (D-52).
 
-   `localhost` gehört in `ALLOWED_HOSTS`, weil der Healthcheck aus `compose.yaml` innerhalb des Containers `http://localhost:8000/healthz` aufruft. Fehlt der Eintrag, antwortet Django mit 400 und `web` bleibt dauerhaft `unhealthy`, obwohl die Seite von außen funktioniert. Von außen ist `localhost` nicht nutzbar, weil Caddy nur Anfragen für `DOMAIN` weiterleitet.
+   `localhost` gehört in `ALLOWED_HOSTS`, weil der Healthcheck aus `compose.yaml` innerhalb des Containers `http://localhost:8000/healthz` aufruft. Fehlt der Eintrag, antwortet Django mit 400 und `web` bleibt dauerhaft `unhealthy`, obwohl die Seite von außen funktioniert. Von außen ist `localhost` nicht nutzbar, weil der Edge-Caddy nur Anfragen für die Domain weiterleitet.
 
 ## Erstes Deployment
 
@@ -76,12 +72,12 @@ Danach prüfen:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml ps          # alle drei "healthy"/"running"
-docker compose -f compose.yaml -f compose.prod.yaml logs caddy  # Zertifikat ausgestellt? Fehler beim ACME-Challenge?
+cd /opt/server/edge && docker compose logs caddy && cd -       # Edge-Caddy: Zertifikat ausgestellt? Fehler beim ACME-Challenge?
 curl -i https://<domain>/healthz                                 # 200, ohne Zugangssperre erreichbar (nur GET: "curl -I" sendet HEAD und bekommt 405)
 curl -I https://<domain>/                                        # 302 auf /gate/ — alles andere ist gesperrt
 ```
 
-`web` und `db` veröffentlichen in Produktion bewusst keinen Host-Port (D-50) — sie sind ausschließlich über Caddy erreichbar, nicht direkt per `<server-ip>:8000` oder `:5432`.
+`web` und `db` veröffentlichen in Produktion bewusst keinen Host-Port (D-50) — sie sind ausschließlich über den Edge-Caddy erreichbar, nicht direkt per `<server-ip>:8000` oder `:5432`.
 
 ## Folge-Deployments
 
@@ -98,7 +94,7 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d
 
 Dieselben Zeilen wie beim ersten Deployment — `up -d` erneuert nur Container, deren Image sich geändert hat, `db` bleibt unangetastet.
 
-**Ändert sich `compose.yaml`, `compose.prod.yaml` oder `Caddyfile` selbst** (nicht nur der Anwendungscode): Diese drei Dateien liegen nicht im Image, sondern direkt auf dem Server (siehe "Einmalige Einrichtung") — ein `git pull` (bei Sparse Checkout) bzw. erneutes Herunterladen der geänderten Datei *vor* den Befehlen oben bringt sie auf den aktuellen Stand. `docker compose ... pull` holt ausschließlich das Anwendungs-Image, nie diese Konfigurationsdateien.
+**Ändert sich `compose.yaml` oder `compose.prod.yaml` selbst** (nicht nur der Anwendungscode): Diese Dateien liegen nicht im Image, sondern direkt auf dem Server (siehe "Einmalige Einrichtung") — ein `git pull` (bei Sparse Checkout) bzw. erneutes Herunterladen der geänderten Datei *vor* den Befehlen oben bringt sie auf den aktuellen Stand. `docker compose ... pull` holt ausschließlich das Anwendungs-Image, nie diese Konfigurationsdateien.
 
 **Rollback auf einen älteren Stand:** `IMAGE_TAG=<sha-tag>` in der Server-`.env` setzen (die von CI veröffentlichten Tags stehen im Build-Job in GitHub Actions bzw. unter den Package-Versionen auf GitHub), dann dieselben Schritte — `compose.prod.yaml` liest `IMAGE_TAG` selbst, keine Datei muss dafür bearbeitet werden. Zurück auf den neuesten Stand: `IMAGE_TAG` wieder aus der `.env` entfernen (Default ist `latest`).
 
@@ -129,7 +125,7 @@ git pull
 
 Ausführbar sind sie, weil Git das Ausführungsrecht mitspeichert; fehlt es nach dem Checkout, hilft `chmod +x scripts/*.sh`.
 
-**Ändern sich `compose*.yaml`, `Caddyfile` oder die Skripte selbst,** zuerst `git pull`, dann das Skript. Das Skript zieht bewusst nicht selbst per Git: Bash liest ein laufendes Skript zeilenweise nach, ein Austausch der Datei mitten im Lauf kann dazu führen, dass das Skript mit einem gemischten Stand weiterläuft.
+**Ändern sich `compose*.yaml` oder die Skripte selbst,** zuerst `git pull`, dann das Skript. Das Skript zieht bewusst nicht selbst per Git: Bash liest ein laufendes Skript zeilenweise nach, ein Austausch der Datei mitten im Lauf kann dazu führen, dass das Skript mit einem gemischten Stand weiterläuft.
 
 ## CI/CD — warum kein automatischer Deploy
 
@@ -145,7 +141,7 @@ Der Grund ist nicht Bequemlichkeit, sondern D-29: Migrations müssen *vor* dem N
 SECURE_HSTS_SECONDS=31536000
 ```
 
-in der Server-`.env`, dann `docker compose -f compose.yaml -f compose.prod.yaml up -d web` (nur `web` neu starten, `db`/`caddy` bleiben unberührt).
+in der Server-`.env`, dann `docker compose -f compose.yaml -f compose.prod.yaml up -d web` (nur `web` neu starten, `db` bleibt unberührt).
 
 ## Backups (Task 2.14, ARCHITECTURE.md §11.4)
 
@@ -276,7 +272,7 @@ docker network disconnect <netzwerk-name> <container-name>
 docker compose down --remove-orphans        # danach erneut
 ```
 
-**Caddy bekommt kein Zertifikat:** `docker compose -f compose.yaml -f compose.prod.yaml logs caddy` — meistens entweder DNS zeigt noch nicht auf den Server, oder Port 80/443 ist von außen nicht erreichbar (Firewall, Cloud-Security-Group).
+**Kein Zertifikat:** Logs des Edge-Caddys (`cd /opt/server/edge && docker compose logs caddy`) — meistens entweder DNS zeigt noch nicht auf den Server, oder Port 80/443 ist von außen nicht erreichbar (Firewall, Cloud-Security-Group).
 
 **`web` bleibt dauerhaft "unhealthy", die Seite läuft aber:** `docker inspect --format '{{json .State.Health.Log}}' <web-container>` zeigt die Ursache. Bei `HTTP Error 400` fehlt `localhost` in `ALLOWED_HOSTS` in der Server-`.env`; ergänzen, dann `docker compose -f compose.yaml -f compose.prod.yaml up -d web`.
 
