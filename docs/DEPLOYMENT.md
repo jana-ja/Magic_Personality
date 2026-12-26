@@ -94,7 +94,7 @@ Der Commit muss auf `main` liegen, und seine CI muss durchgelaufen sein, denn er
 
 Was das Skript tut (D-84):
 
-1. Commit prüfen und das Image für `web` holen. Klappt das nicht, bricht es ab, und die alte Version läuft unverändert weiter. `postgres:18` holt es bewusst nicht, sonst könnte ein Deployment nebenbei die Datenbank neu starten.
+1. Commit prüfen und das Image für `web` holen. Klappt das nicht, bricht es ab, und die alte Version läuft unverändert weiter. Das Postgres-Image holt es bewusst nicht, sonst könnte ein Deployment nebenbei die Datenbank neu starten.
 2. Compose-Dateien und Skripte per Git auf den Stand von `main` bringen. Ein eigenes `git pull` ist nicht nötig.
 3. `migrate`, `seed_content` und `seed_questionnaire` mit dem neuen Image ausführen, während die alte Version weiterläuft (D-29). Ohne neue Migrationen oder Seeds ändert das nichts. Schlägt ein Schritt fehl, bleibt die alte Version aktiv.
 4. `IMAGE_TAG` in der `.env` ändern, neu starten und warten, bis alles `healthy` ist.
@@ -148,7 +148,7 @@ Alle Befehle im Projektverzeichnis auf dem Server. Jeden Schritt erst prüfen, d
    ```bash
    sudo git rev-parse --short HEAD
    df -h /
-   sudo docker image inspect --format '{{.Id}}' postgres:18 || sudo docker pull postgres:18
+   sudo docker image inspect --format '{{.Id}}' postgres:18.6 || sudo docker pull postgres:18.6
    ```
 
 2. **`web` stoppen**, damit nach dem Dump nichts mehr geschrieben wird:
@@ -179,7 +179,7 @@ Alle Befehle im Projektverzeichnis auf dem Server. Jeden Schritt erst prüfen, d
    sudo docker exec magic-db-1 postgres --version
    ```
 
-   Hier muss 18 stehen. Bei 16 nicht weitermachen: Die Prüfsummen wären sonst auch ohne Umzug gleich.
+   Hier muss 18.6 stehen. Bei 16 nicht weitermachen: Die Prüfsummen wären sonst auch ohne Umzug gleich.
 
 6. **Dump einspielen.** Ein Fehler bricht ab und lässt die neue Datenbank leer:
 
