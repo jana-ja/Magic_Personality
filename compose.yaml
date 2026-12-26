@@ -11,15 +11,23 @@
 
 services:
   db:
-    image: postgres:16
+    image: postgres:18
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-magic_personality}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-magic_personality}
       POSTGRES_DB: ${POSTGRES_DB:-magic_personality}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Ab Version 18 liegen die Daten im Image unter
+      # /var/lib/postgresql/<version>/docker, das Volume gehört deshalb
+      # eine Ebene höher. Eigener Name je Hauptversion (D-85): Eine neue
+      # kann die Dateien der alten nicht lesen, die Daten ziehen per Dump
+      # um (docs/DEPLOYMENT.md), und das alte Volume bleibt als Rückweg.
+      - postgres_data_18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-magic_personality} -d ${POSTGRES_DB:-magic_personality}"]
+      # Über TCP ("-h"): Beim ersten Start richtet ein vorläufiger Server die
+      # Datenbank ein, der nur den lokalen Socket bedient. Ohne "-h" gälte
+      # "db" schon währenddessen als bereit.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U ${POSTGRES_USER:-magic_personality} -d ${POSTGRES_DB:-magic_personality}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -49,4 +57,4 @@ services:
       retries: 5
 
 volumes:
-  postgres_data:
+  postgres_data_18:

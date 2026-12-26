@@ -50,7 +50,7 @@ Drei Container: `web`, `db`, `caddy`. Kein Redis, kein separater Worker, kein No
 |---|---|---|
 | Sprache | Python 3.12 | |
 | Framework | Django 5.2 LTS | LTS bedeutet lange Wartungsruhe — passend für ein Nebenprojekt |
-| Datenbank | PostgreSQL 16 | Array-Felder und JSON-Felder für Farbmengen und Punktstände |
+| Datenbank | PostgreSQL 18 | Array-Felder und JSON-Felder für Farbmengen und Punktstände |
 | Interaktivität | **HTMX** (~14 kB) + ca. 100 Zeilen eigenes JavaScript | siehe §4 |
 | CSS | Modernes CSS mit Custom Properties, **kein Build-Schritt** | Zwei eigenständige Layouts (NFR-3) sind mit Media Queries direkter lösbar als mit Utility-Klassen — und es spart die gesamte Node-Toolchain |
 | App-Server | Gunicorn | |

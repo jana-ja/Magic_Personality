@@ -23,7 +23,7 @@ Django-Monolith mit HTMX (Option C in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 | Ebene | Wahl |
 |---|---|
 | Sprache / Framework | Python 3.12, Django 5.2 LTS |
-| Datenbank | PostgreSQL 16 |
+| Datenbank | PostgreSQL 18 |
 | Frontend | servergerendertes HTML, HTMX plus wenig eigenes JavaScript, CSS ohne Build-Schritt |
 | App-Server / Statics | Gunicorn, WhiteNoise |
 | Reverse Proxy | gemeinsamer Edge-Caddy des Servers (automatisches TLS, D-83) |
