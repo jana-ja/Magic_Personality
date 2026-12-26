@@ -11,11 +11,11 @@ Task 1.12 (`docs/ROADMAP.md`), ARCHITECTURE.md §11. Bringt v0.1 auf den kleinen
 ## Einmalige Einrichtung
 
 1. Verzeichnis auf dem Server anlegen, z. B. `/opt/magic_personality`.
-2. Genau fünf Dateien aus dem Repository dorthin bringen — kein vollständiger Checkout nötig, das *Image* kommt fertig gebaut aus der Registry, ein `Dockerfile` oder Quellcode braucht der Server nie:
+2. Genau vier Dateien aus dem Repository dorthin bringen — kein vollständiger Checkout nötig, das *Image* kommt fertig gebaut aus der Registry, ein `Dockerfile` oder Quellcode braucht der Server nie:
    - `compose.yaml`
    - `compose.prod.yaml`
    - `scripts/backup.sh` (Task 2.14, siehe "Backups" unten)
-   - `scripts/deploy.sh` und `scripts/deploy_full.sh` (siehe "Deploy-Skripte" unten)
+   - `scripts/deploy.sh` (siehe "Folge-Deployments" unten)
 
    **Nicht** `compose.override.yaml` — die ist nur für lokale Entwicklung gedacht (D-50) und würde Host-Ports öffnen, die in Produktion bewusst geschlossen bleiben.
 
@@ -23,7 +23,7 @@ Task 1.12 (`docs/ROADMAP.md`), ARCHITECTURE.md §11. Bringt v0.1 auf den kleinen
 
    ```bash
    git clone --filter=blob:none --sparse https://github.com/jana-ja/Magic_Personality.git .
-   git sparse-checkout set --no-cone /compose.yaml /compose.prod.yaml /scripts/backup.sh /scripts/deploy.sh /scripts/deploy_full.sh
+   git sparse-checkout set --no-cone /compose.yaml /compose.prod.yaml /scripts/backup.sh /scripts/deploy.sh
    ```
 
    Alternative ohne Git, für einzelne, seltene Aktualisierungen: die Rohdatei direkt von GitHub laden (`https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/<datei>`), z. B. `curl -O https://raw.githubusercontent.com/jana-ja/Magic_Personality/main/compose.prod.yaml`.
@@ -43,7 +43,10 @@ Task 1.12 (`docs/ROADMAP.md`), ARCHITECTURE.md §11. Bringt v0.1 auf den kleinen
    POSTGRES_PASSWORD=<eigenes, langes Passwort>
    POSTGRES_DB=magic_personality
 
+   IMAGE_TAG=sha-<voller Commit-Hash>
    ```
+
+   `IMAGE_TAG` legt fest, welche Version läuft (D-84): `sha-` und der volle, 40-stellige Hash eines Commits auf `main`, für den die CI durchgelaufen ist. Den neuesten zeigt `git rev-parse origin/main`. Der Eintrag ist Pflicht: Fehlt er, bricht jeder Compose-Befehl mit `compose.prod.yaml` ab, auch das nächtliche Backup. Später ändert ihn `scripts/deploy.sh`.
 
    `DATABASE_URL` und `SECURE_SSL_REDIRECT` müssen hier **nicht** stehen — `compose.yaml` setzt `DATABASE_URL` selbst auf den internen Compose-Hostnamen `db`, und `SECURE_SSL_REDIRECT` hat in `config/settings/prod.py` bereits den passenden Default `True` (D-52).
 
@@ -81,57 +84,62 @@ curl -I https://<domain>/                                        # 302 auf /gate
 
 ## Folge-Deployments
 
-Bei jedem neuen Stand auf `main` (CI baut und veröffentlicht automatisch, D-31/D-76) — als Einzelbefehle hier, gebündelt als `scripts/deploy_full.sh` bzw. `scripts/deploy.sh` (siehe „Deploy-Skripte"):
+Ein Befehl mit dem Commit, der laufen soll (mindestens 7 Zeichen des Hashes):
 
 ```bash
-docker compose -f compose.yaml -f compose.prod.yaml pull
-docker compose -f compose.yaml -f compose.prod.yaml run --rm web python manage.py migrate
-docker compose -f compose.yaml -f compose.prod.yaml run --rm web python manage.py seed_content --locale en
-docker compose -f compose.yaml -f compose.prod.yaml run --rm web python manage.py seed_questionnaire --questionnaire-version 1 --locale en
-docker compose -f compose.yaml -f compose.prod.yaml run --rm web python manage.py seed_questionnaire --questionnaire-version 2 --locale en
-docker compose -f compose.yaml -f compose.prod.yaml up -d
+sudo ./scripts/deploy.sh <commit>
 ```
 
-Dieselben Zeilen wie beim ersten Deployment — `up -d` erneuert nur Container, deren Image sich geändert hat, `db` bleibt unangetastet.
+Der Commit muss auf `main` liegen, und seine CI muss durchgelaufen sein, denn erst sie veröffentlicht das Image (D-31/D-76). Bei Änderungen an der Datenbank vorher ein frisches Backup anlegen: `sudo ./scripts/backup.sh`.
 
-**Ändert sich `compose.yaml` oder `compose.prod.yaml` selbst** (nicht nur der Anwendungscode): Diese Dateien liegen nicht im Image, sondern direkt auf dem Server (siehe "Einmalige Einrichtung") — ein `git pull` (bei Sparse Checkout) bzw. erneutes Herunterladen der geänderten Datei *vor* den Befehlen oben bringt sie auf den aktuellen Stand. `docker compose ... pull` holt ausschließlich das Anwendungs-Image, nie diese Konfigurationsdateien.
+Was das Skript tut (D-84):
 
-**Rollback auf einen älteren Stand:** `IMAGE_TAG=<sha-tag>` in der Server-`.env` setzen (die von CI veröffentlichten Tags stehen im Build-Job in GitHub Actions bzw. unter den Package-Versionen auf GitHub), dann dieselben Schritte — `compose.prod.yaml` liest `IMAGE_TAG` selbst, keine Datei muss dafür bearbeitet werden. Zurück auf den neuesten Stand: `IMAGE_TAG` wieder aus der `.env` entfernen (Default ist `latest`).
+1. Commit prüfen und das Image für `web` holen. Klappt das nicht, bricht es ab, und die alte Version läuft unverändert weiter. `postgres:16` holt es bewusst nicht, sonst könnte ein Deployment nebenbei die Datenbank neu starten.
+2. Compose-Dateien und Skripte per Git auf den Stand von `main` bringen. Ein eigenes `git pull` ist nicht nötig.
+3. `migrate`, `seed_content` und `seed_questionnaire` mit dem neuen Image ausführen, während die alte Version weiterläuft (D-29). Ohne neue Migrationen oder Seeds ändert das nichts. Schlägt ein Schritt fehl, bleibt die alte Version aktiv.
+4. `IMAGE_TAG` in der `.env` ändern, neu starten und warten, bis alles `healthy` ist.
+5. Von außen `https://<domain>/healthz` abfragen. Die Domain ist der erste Eintrag in `ALLOWED_HOSTS`, der nicht `localhost` ist.
+6. Wird die neue Version nicht gesund: Logs zeigen und die vorherige Version zurückholen.
+7. Sonst ältere `sha-`Images löschen, bis auf die laufende und die vorherige Version.
 
-## Deploy-Skripte
+Beim Umschalten ist die Seite einige Sekunden nicht erreichbar. Kommt eine neue Fragebogen-Version dazu, im Skript eine `seed_questionnaire`-Zeile ergänzen.
 
-Die Befehle aus „Folge-Deployments" gibt es als zwei Skripte (D-77), damit ein Deployment ein einzelner Aufruf ist:
-
-| Skript | Schritte | Wann |
-|---|---|---|
-| `scripts/deploy.sh` | `pull`, `up -d`, `ps` | Stand ohne Migration und ohne neue Seed-Dateien (reine Code-, Template- oder CSS-Änderung) |
-| `scripts/deploy_full.sh` | `pull`, `migrate`, `seed_content`, `seed_questionnaire` (v1, v2), `up -d`, `ps` | Stand mit neuer Migration oder geänderten Seeds — im Zweifel dieses |
-
-Beide brechen beim ersten Fehler ab (`set -e`): Schlägt `migrate` fehl, läuft der alte Stand unverändert weiter. Sie finden das Compose-Verzeichnis selbst und lassen sich von überall aufrufen; `ps` am Ende zeigt, ob alles `healthy` ist. Kommt eine neue Fragebogen-Version dazu, in `deploy_full.sh` eine `seed_questionnaire`-Zeile ergänzen.
-
-Aufruf im Verzeichnis auf dem Server:
+**Welche Version läuft?**
 
 ```bash
-./scripts/deploy.sh
-./scripts/deploy_full.sh
+sudo docker inspect --format '{{.Config.Image}}' magic-web-1
 ```
 
-**Die Skripte liegen im Repository und werden nicht von Git ignoriert.** Sie enthalten keine Geheimnisse, nur Befehle; Passwörter und Schlüssel stehen in der `.env`, und die bleibt ignoriert. Auf den Server kommen sie wie `backup.sh` über den Sparse Checkout; bei einem bestehenden Checkout einmalig:
+### Rollback
 
-```bash
-git sparse-checkout add /scripts/deploy.sh /scripts/deploy_full.sh
-git pull
-```
+Derselbe Befehl mit einem älteren Commit. Das Skript nennt den passenden nach jedem Deployment.
 
-Ausführbar sind sie, weil Git das Ausführungsrecht mitspeichert; fehlt es nach dem Checkout, hilft `chmod +x scripts/*.sh`.
+Zurück geht nur das Image. Bei einem Commit, der älter als der laufende ist, überspringt das Skript Migrationen und Seeds; die Compose-Dateien bleiben auf dem Stand von `main`, und die Datenbank behält das neue Schema. Eine Migration darf deshalb nichts entfernen oder umbenennen, was die vorherige Version noch benutzt.
 
-**Ändern sich `compose*.yaml` oder die Skripte selbst,** zuerst `git pull`, dann das Skript. Das Skript zieht bewusst nicht selbst per Git: Bash liest ein laufendes Skript zeilenweise nach, ein Austausch der Datei mitten im Lauf kann dazu führen, dass das Skript mit einem gemischten Stand weiterläuft.
+### Einmalige Umstellung von `latest`
+
+Nur für einen Server, dessen `.env` noch kein `IMAGE_TAG` hat. Die Reihenfolge ist wichtig: Kommt die neue `compose.prod.yaml` zuerst, schlägt bis zum Eintrag auch das nächtliche Backup fehl.
+
+1. Den Commit des laufenden Images als `IMAGE_TAG` eintragen:
+
+   ```bash
+   sudo docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' magic-web-1
+   printf '\nIMAGE_TAG=sha-<voller Commit-Hash>\n' | sudo tee -a .env >/dev/null
+   sudo grep '^IMAGE_TAG=' .env          # genau eine Zeile
+   ```
+
+2. Erst danach das neue Skript holen und damit deployen:
+
+   ```bash
+   sudo git pull --ff-only
+   sudo ./scripts/deploy.sh <commit>
+   ```
 
 ## CI/CD — warum kein automatischer Deploy
 
 `.github/workflows/ci.yml` baut und veröffentlicht bei jedem Push auf `main` automatisch ein neues Image (D-31) — das ist **Continuous Delivery**: ein deploybares Artefakt entsteht ohne Zutun. Der letzte Schritt, dieses Artefakt tatsächlich auf dem Server laufen zu lassen (**Continuous Deployment**), bleibt hier bewusst ein manueller Aufruf der Befehle oben, kein Auto-Trigger.
 
-Der Grund ist nicht Bequemlichkeit, sondern D-29: Migrations müssen *vor* dem Neustart von `web` laufen, als eigener, beobachtbarer Schritt. Ein rein image-beobachtender Auto-Updater (das verbreitetste Muster dafür heißt "Watchtower" — ein Container, der neue Digests erkennt und automatisch neu startet) kennt diesen Zwischenschritt nicht: Er würde `web` einfach mit dem neuen Image neu starten, sobald es in der Registry auftaucht — bei einer Migration, die neue Spalten oder Tabellen braucht, liefe die neue Codeversion dann gegen ein noch altes Schema. Für 3–10 Nutzende ist der manuelle Trigger (oder — wie jetzt — ein kleines Deploy-Skript, das die Zeilen einfach nacheinander ausführt, siehe „Deploy-Skripte") kein nennenswerter Mehraufwand — ein "richtiges" CD mit automatischem Trigger würde stattdessen entweder den Migrationsschritt mit eingebaut bekommen (ein Skript, das CI selbst per SSH auf dem Server ausführt) oder bräuchte eine Möglichkeit, "Image da, aber noch nicht anwenden" von "jetzt anwenden" zu trennen — beides zusätzliche Komplexität, die diese Größenordnung (noch) nicht rechtfertigt.
+Der Grund ist nicht Bequemlichkeit, sondern D-29: Migrations müssen *vor* dem Neustart von `web` laufen, als eigener, beobachtbarer Schritt. Ein rein image-beobachtender Auto-Updater (das verbreitetste Muster dafür heißt "Watchtower" — ein Container, der neue Digests erkennt und automatisch neu startet) kennt diesen Zwischenschritt nicht: Er würde `web` einfach mit dem neuen Image neu starten, sobald es in der Registry auftaucht — bei einer Migration, die neue Spalten oder Tabellen braucht, liefe die neue Codeversion dann gegen ein noch altes Schema. Für 3–10 Nutzende ist der manuelle Trigger (oder — wie jetzt — ein kleines Deploy-Skript, siehe „Folge-Deployments") kein nennenswerter Mehraufwand — ein "richtiges" CD mit automatischem Trigger würde stattdessen entweder den Migrationsschritt mit eingebaut bekommen (ein Skript, das CI selbst per SSH auf dem Server ausführt) oder bräuchte eine Möglichkeit, "Image da, aber noch nicht anwenden" von "jetzt anwenden" zu trennen — beides zusätzliche Komplexität, die diese Größenordnung (noch) nicht rechtfertigt.
 
 ## Nach den ersten Tagen: HSTS anheben
 
@@ -210,6 +218,8 @@ Danach in `/admin/` mit den normalen Zugangsdaten anmelden. Weitere Admins lasse
 **Ein fünftes Mal geprobt** (2026-09-23, Task 6.7/Release-Durchsicht v1.4), diesmal mit den neuen Tabellen `posts_comment` und `posts_postseen`: `scripts/backup.sh` gegen den laufenden `db`-Container, Einspielen in eine Wegwerf-Datenbank (Schritt 2), mit eigens angelegten Testdaten (2 Profile, 1 Beitrag, 3 Kommentare — davon einer eine Antwort und einer eine Hülle —, 1 `PostSeen`-Zeile), damit der Vergleich auch wirklich Inhalt bewegt statt nur Nullen gegen Nullen zu prüfen. Verglichen wurden Zeilenzahlen (4 Profile, 1 Beitrag, 3 Kommentare, 1 `PostSeen`-Zeile), eine Inhalts-Prüfsumme über Nummer, Text und Autor aller Kommentare sowie der Wasserstand (`last_seen_number`) der `PostSeen`-Zeile — identisch. `\d posts_comment`/`\d posts_postseen` zeigten alle Constraints aus `apps.posts.models` korrekt wiederhergestellt: `comment_unique_number_per_post`, `comment_body_max_length`, die drei Fremdschlüssel von `posts_comment` (Autor, Beitrag, `reply_to`) sowie `post_seen_once_per_person_and_post` und die beiden Fremdschlüssel von `posts_postseen`. Testdaten, Wegwerf-Datenbank und Dump danach gelöscht.
 
 **Ein sechstes Mal geprobt** (2026-09-24, Task 7.4/Release-Durchsicht v1.5), diesmal mit der neuen Tabelle `posts_pin`: `scripts/backup.sh` gegen den laufenden `db`-Container, Einspielen in eine Wegwerf-Datenbank (Schritt 2), mit eigens angelegten Testdaten (2 Profile, 1 Beitrag, 1 Kommentar, 2 Pins — einer auf den Beitrag, einer auf den Kommentar). Verglichen wurden Zeilenzahlen (4 Profile, 2 Pins) und eine Inhalts-Prüfsumme über Person und Ziel beider Pins — identisch. `\d posts_pin` zeigte alle Constraints aus `Pin.Meta` korrekt wiederhergestellt: `pin_exactly_one_of_post_or_comment`, die beiden partiellen `UNIQUE`-Indizes (`pin_once_per_person_and_post`/`_and_comment`) und alle drei Fremdschlüssel (Profil, Beitrag, Kommentar). Testdaten, Wegwerf-Datenbank und Dump danach gelöscht.
+
+> Die folgenden Release-Hinweise beschreiben den Stand ihrer Version. `scripts/deploy_full.sh` gibt es seit D-84 nicht mehr, `scripts/deploy.sh` führt Migrationen und Seeds immer mit aus.
 
 ## Release-Hinweise v1.5 (Pinnwand)
 

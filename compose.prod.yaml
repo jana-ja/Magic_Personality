@@ -2,11 +2,10 @@
 # ARCHITECTURE.md §11.1). Wird nie allein verwendet, immer zusammen
 # mit der Basis:
 #
-#   docker compose -f compose.yaml -f compose.prod.yaml pull
-#   docker compose -f compose.yaml -f compose.prod.yaml run --rm web python manage.py migrate
-#   docker compose -f compose.yaml -f compose.prod.yaml up -d
+#   docker compose -f compose.yaml -f compose.prod.yaml ps
 #
-# Genauer Ablauf: docs/DEPLOYMENT.md.
+# Deployments laufen über scripts/deploy.sh, genauer Ablauf:
+# docs/DEPLOYMENT.md.
 #
 # Macht "web"/"db" neu startfest und hängt "web" an das Docker-Netz
 # "edge" (D-83). TLS und Routing übernimmt der gemeinsame Edge-Caddy
@@ -47,10 +46,11 @@ services:
     # samt Dockerfile verlangen, den es laut docs/DEPLOYMENT.md auf dem
     # Server bewusst nicht gibt (lokal nachgestellt: "pull" meldete
     # "Skipped - No image to be pulled", bis diese Zeile dazukam).
-    # IMAGE_TAG erlaubt ein gezieltes Rollback auf einen älteren, von
-    # CI veröffentlichten Sha-Tag (docs/DEPLOYMENT.md), ohne diese
-    # Datei zu bearbeiten — einfach in der Server-.env setzen.
-    image: ghcr.io/jana-ja/magic_personality:${IMAGE_TAG:-latest}
+    # IMAGE_TAG steht in der Server-.env und nennt genau einen Commit
+    # ("sha-<voller Hash>", D-84). Bewusst ohne Ersatzwert: "latest"
+    # verrät nicht, welche Version läuft. Fehlt der Eintrag, bricht jeder
+    # Compose-Befehl mit diesen Dateien ab, auch scripts/backup.sh.
+    image: ghcr.io/jana-ja/magic_personality:${IMAGE_TAG:?fehlt in der .env, siehe docs/DEPLOYMENT.md}
     restart: unless-stopped
     logging: *default-logging
     # "default" muss ausdrücklich dabeistehen: Wer "networks:" angibt,

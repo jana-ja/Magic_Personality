@@ -248,10 +248,10 @@ Schwerpunkt auf den Regeln, die inhaltlich falsch sein *können* — nicht auf D
 
 ### 11.2 Ablauf eines Deployments
 1. CI baut das Image und veröffentlicht es in der GitHub Container Registry.
-2. Auf dem Server: `docker compose pull`
-3. **Migrations als eigener Schritt:** `docker compose run --rm web python manage.py migrate`
-4. `docker compose up -d`
-5. Healthcheck `/healthz` prüft Datenbankverbindung und Migrationsstand.
+2. Auf dem Server: `scripts/deploy.sh <commit>` holt das Image genau dieses Commits (D-84).
+3. **Migrations als eigener Schritt:** `manage.py migrate` läuft im neuen Image, während die alte Version weiterläuft.
+4. `IMAGE_TAG` in der `.env` umstellen, `docker compose up -d`.
+5. Healthcheck `/healthz` prüft Datenbankverbindung und Migrationsstand. Schlägt er fehl, kehrt das Skript zur vorherigen Version zurück.
 
 Schritt 3 bleibt bewusst getrennt und läuft nicht beim Containerstart — sonst migrieren mehrere Worker gleichzeitig, und ein Fehlschlag zeigt sich erst im Log.
 
