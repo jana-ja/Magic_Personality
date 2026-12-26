@@ -73,8 +73,7 @@ Dieselben Prüfungen (plus `manage.py check --deploy`) laufen in der CI bei jede
 
 Das Image kommt fertig gebaut aus der GitHub Container Registry, auf dem Server liegen nur die Compose-Dateien und die Skripte aus [`scripts/`](scripts):
 
-- `scripts/deploy.sh` — schnelles Deployment ohne Schemaänderung (neues Image holen, Container erneuern)
-- `scripts/deploy_full.sh` — vollständiges Deployment mit Migrationen und Seeds
+- `scripts/deploy.sh <commit>` — stellt auf einen bestimmten Commit von `main` um, mit Migrationen, Seeds, Healthcheck und automatischem Rückweg
 - `scripts/backup.sh` — nächtliches Datenbank-Backup
 
 Einrichtung, Backups, Wiederherstellung und Release-Hinweise je Version: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
