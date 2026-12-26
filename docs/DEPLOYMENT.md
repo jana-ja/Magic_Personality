@@ -94,7 +94,7 @@ Der Commit muss auf `main` liegen, und seine CI muss durchgelaufen sein, denn er
 
 Was das Skript tut (D-84):
 
-1. Commit prüfen und das Image für `web` holen. Klappt das nicht, bricht es ab, und die alte Version läuft unverändert weiter. `postgres:16` holt es bewusst nicht, sonst könnte ein Deployment nebenbei die Datenbank neu starten.
+1. Commit prüfen und das Image für `web` holen. Klappt das nicht, bricht es ab, und die alte Version läuft unverändert weiter. Das Postgres-Image holt es bewusst nicht, sonst könnte ein Deployment nebenbei die Datenbank neu starten.
 2. Compose-Dateien und Skripte per Git auf den Stand von `main` bringen. Ein eigenes `git pull` ist nicht nötig.
 3. `migrate`, `seed_content` und `seed_questionnaire` mit dem neuen Image ausführen, während die alte Version weiterläuft (D-29). Ohne neue Migrationen oder Seeds ändert das nichts. Schlägt ein Schritt fehl, bleibt die alte Version aktiv.
 4. `IMAGE_TAG` in der `.env` ändern, neu starten und warten, bis alles `healthy` ist.
@@ -134,6 +134,93 @@ Nur für einen Server, dessen `.env` noch kein `IMAGE_TAG` hat. Die Reihenfolge 
    sudo git pull --ff-only
    sudo ./scripts/deploy.sh <commit>
    ```
+
+## Umstieg auf PostgreSQL 18 (einmalig, D-85)
+
+PostgreSQL 18 kann die Datendateien von 16 nicht lesen. Die Daten ziehen deshalb per Dump in ein neues Volume (`postgres_data_18`) um. Das alte Volume (`postgres_data`) bleibt unverändert und ist der Rückweg. Die Seite ist dabei einige Minuten nicht erreichbar.
+
+**Nicht über `scripts/deploy.sh`:** Es zieht keine Daten um. Es würde mit leerer Datenbank starten, am Healthcheck scheitern und zur alten Version samt alter Datenbank zurückkehren. Bis der Umzug erledigt ist, also kein anderes Deployment.
+
+Alle Befehle im Projektverzeichnis auf dem Server. Jeden Schritt erst prüfen, dann weitergehen.
+
+1. **Vorbereiten, die Seite läuft noch.** Den aktuellen Commit für den Rückweg notieren, Speicherplatz ansehen und das Image bereitstellen, falls es fehlt:
+
+   ```bash
+   sudo git rev-parse --short HEAD
+   df -h /
+   sudo docker image inspect --format '{{.Id}}' postgres:18.7 || sudo docker pull postgres:18.7
+   ```
+
+2. **`web` stoppen**, damit nach dem Dump nichts mehr geschrieben wird:
+
+   ```bash
+   sudo docker compose -f compose.yaml -f compose.prod.yaml stop web
+   ```
+
+3. **Backup anlegen, prüfen und außerhalb von Docker ablegen.** Die Kopie enthält Nutzerdaten, später löschen:
+
+   ```bash
+   sudo ./scripts/backup.sh
+   sudo sh -c 'umask 077; docker exec magic-db-1 sh -c "cat \$(ls -t /backups/*.sql.gz | head -1)" > /root/magic-pg16.sql.gz'
+   sudo sh -c 'gzip -t /root/magic-pg16.sql.gz && gunzip -c /root/magic-pg16.sql.gz | grep "database dump complete"'
+   ```
+
+4. **Prüfsumme über alle Daten notieren** (Prüfsumme und Anzahl Bytes). Die Warnung zu `posts_comment` ist harmlos, dieser Dump wird nicht eingespielt:
+
+   ```bash
+   sudo docker exec magic-db-1 bash -c 'set -o pipefail; pg_dump --data-only --disable-triggers -U "$POSTGRES_USER" "$POSTGRES_DB" | grep -v -E "^(--|SET |SELECT pg_catalog.set_config|.(un)?restrict |$)" | LC_ALL=C sort | cksum'
+   ```
+
+5. **Neue Compose-Dateien holen und die leere Datenbank starten:**
+
+   ```bash
+   sudo git pull --ff-only
+   sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-deps --wait db
+   sudo docker exec magic-db-1 postgres --version
+   ```
+
+   Hier muss 18.7 stehen. Bei 16 nicht weitermachen: Die Prüfsummen wären sonst auch ohne Umzug gleich.
+
+6. **Dump einspielen.** Ein Fehler bricht ab und lässt die neue Datenbank leer:
+
+   ```bash
+   sudo docker exec magic-db-1 bash -c 'set -o pipefail; f=$(ls -t /backups/*.sql.gz | head -1); echo "$f"; gunzip -c "$f" | psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction -v ON_ERROR_STOP=1 >/dev/null && echo "Restore ok"'
+   sudo docker exec magic-db-1 sh -c 'vacuumdb --analyze-only -q -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   ```
+
+   Danach den Befehl aus Schritt 4 wiederholen. Beide Zahlen müssen übereinstimmen.
+
+7. **`web` starten und prüfen**, auch die Anmeldung im Browser:
+
+   ```bash
+   sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-deps --pull never --wait web
+   curl -i https://<domain>/healthz
+   ```
+
+8. **Ein Backup aus PostgreSQL 18 anlegen** und gegen eine Wegwerf-Datenbank einspielen (Abschnitt „Wiederherstellung", Schritt 2).
+
+**Rückweg:** Nur sinnvoll, solange auf der neuen Datenbank noch nichts Wichtiges geschrieben wurde, denn das alte Volume kennt den Stand vom Umzug. `<alter-commit>` ist der aus Schritt 1:
+
+```bash
+sudo docker compose -f compose.yaml -f compose.prod.yaml stop web
+sudo git reset --keep <alter-commit>
+sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-deps --pull never --wait db
+sudo docker compose -f compose.yaml -f compose.prod.yaml up -d --no-deps --pull never --wait web
+```
+
+Vor einem zweiten Versuch das neue Volume löschen: `sudo docker volume rm magic_postgres_data_18`.
+
+**Aufräumen, erst nach einigen Tagen** und nur, wenn `sudo docker inspect --format '{{range .Mounts}}{{println .Name}}{{end}}' magic-db-1` das Volume `magic_postgres_data_18` zeigt:
+
+```bash
+sudo docker volume rm magic_postgres_data
+sudo docker image rm postgres:16
+sudo rm /root/magic-pg16.sql.gz
+```
+
+**Lokale Entwicklung:** `docker compose up` startet mit einer leeren Datenbank. Danach `migrate`, `seed_content` und `seed_questionnaire` ausführen. Die bisherigen lokalen Daten bleiben im alten Volume liegen.
+
+**Geprobt** (2026-12-26, lokal mit `compose.yaml`/`compose.prod.yaml`, 16.15 auf 18.7, Seeds und 40 Testkonten): Umzug mit gleichen Prüfsummen, Backup aus 18 in eine Wegwerf-Datenbank, `scripts/deploy.sh` vor und nach dem Umzug und der Rückweg.
 
 ## CI/CD — warum kein automatischer Deploy
 

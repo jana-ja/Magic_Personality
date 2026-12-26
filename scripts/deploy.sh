@@ -88,7 +88,7 @@ main() {
   fi
 
   # Erst laden, dann ändern: Schlägt das fehl, läuft alles weiter wie bisher.
-  # Nur "web", damit nicht nebenbei ein neues postgres:16 die Datenbank neu
+  # Nur "web", damit nicht nebenbei ein neues Postgres-Image die Datenbank neu
   # startet. Ein Commit-Tag ändert sich nie, ein vorhandenes Image reicht also.
   echo "Neue Version: $tag (bisher: $previous)"
   docker image inspect "$IMAGE:$tag" >/dev/null 2>&1 ||

@@ -35,7 +35,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18.7 # wie in compose.yaml
         env:
           POSTGRES_USER: magic_personality
           POSTGRES_PASSWORD: magic_personality
