@@ -148,7 +148,7 @@ Alle Befehle im Projektverzeichnis auf dem Server. Jeden Schritt erst prüfen, d
    ```bash
    sudo git rev-parse --short HEAD
    df -h /
-   sudo docker image inspect --format '{{.Id}}' postgres:18.6 || sudo docker pull postgres:18.6
+   sudo docker image inspect --format '{{.Id}}' postgres:18.7 || sudo docker pull postgres:18.7
    ```
 
 2. **`web` stoppen**, damit nach dem Dump nichts mehr geschrieben wird:
@@ -179,7 +179,7 @@ Alle Befehle im Projektverzeichnis auf dem Server. Jeden Schritt erst prüfen, d
    sudo docker exec magic-db-1 postgres --version
    ```
 
-   Hier muss 18.6 stehen. Bei 16 nicht weitermachen: Die Prüfsummen wären sonst auch ohne Umzug gleich.
+   Hier muss 18.7 stehen. Bei 16 nicht weitermachen: Die Prüfsummen wären sonst auch ohne Umzug gleich.
 
 6. **Dump einspielen.** Ein Fehler bricht ab und lässt die neue Datenbank leer:
 
@@ -220,7 +220,7 @@ sudo rm /root/magic-pg16.sql.gz
 
 **Lokale Entwicklung:** `docker compose up` startet mit einer leeren Datenbank. Danach `migrate`, `seed_content` und `seed_questionnaire` ausführen. Die bisherigen lokalen Daten bleiben im alten Volume liegen.
 
-**Geprobt** (2026-12-26, lokal mit `compose.yaml`/`compose.prod.yaml`, 16.15 auf 18.6, Seeds und 40 Testkonten): Umzug mit gleichen Prüfsummen, Backup aus 18 in eine Wegwerf-Datenbank, `scripts/deploy.sh` vor und nach dem Umzug und der Rückweg.
+**Geprobt** (2026-12-26, lokal mit `compose.yaml`/`compose.prod.yaml`, 16.15 auf 18.7, Seeds und 40 Testkonten): Umzug mit gleichen Prüfsummen, Backup aus 18 in eine Wegwerf-Datenbank, `scripts/deploy.sh` vor und nach dem Umzug und der Rückweg.
 
 ## CI/CD — warum kein automatischer Deploy
 
